@@ -6,38 +6,63 @@ from .utils import create_instance , get_all_instances , get_instance , update_i
 from .models import CustomUser, Student
 from django.apps import apps
 
+
 @csrf_exempt
 def create_user(request):
     if request.method == "POST":
         data = json.loads(request.body.decode("utf-8"))
 
-        # 1️⃣ Create User
+        # 1️⃣ Extract user_data
+        data = data.get('data')
         user_data = {
-            "username": data["username"],
-            "password": make_password(data["password"]),
+            "username": data.get("username"),
+            "password": make_password(data.get("password")),
             "email": data.get("email", ""),
             "first_name": data.get("first_name", ""),
             "last_name": data.get("last_name", ""),
-            "role": "student",
+            "role": data.get("role", "student"),
         }
-        user_resp = create_instance(CustomUser, data)
+
+        # Remove user keys from data so only profile-specific fields remain
+        for key in ["username", "password", "email", "first_name", "last_name", "role"]:
+            data.pop(key, None)
+
+        # 2️⃣ Create User
+        user_resp = create_instance(CustomUser, user_data)
 
         try:
-            model_name = user_data['role'].capitalize()  # "student" → "Student"
-            profile_model = apps.get_model("superadmin", model_name)  
-            profile_resp = create_instance(profile_model, {"user_id": user_resp["id"]})
-        except LookupError:
-            return JsonResponse({"error": f"No model found for role: {model_name}"}, status=400)
+            model_name = user_data["role"].capitalize()  # e.g. "student" → "Student"
+            profile_model = apps.get_model("superadmin", model_name)
 
-        # 2️⃣ Create Student linked to user
+            # Remaining `data` is profile-specific
+            profile_resp = create_instance(profile_model, {**data, "user_id": user_resp["id"]})
+
+        except LookupError:
+            return JsonResponse({"error": f"No model found for role: {user_data['role']}"}, status=400)
 
         return JsonResponse({
-            "message": "Student created successfully",
+            "message": f"{model_name} created successfully",
             "user": user_resp,
             "profile": profile_resp
         })
 
     return JsonResponse({"error": "Invalid request"}, status=400)
+
+
+@csrf_exempt
+def adddata(request):
+    if request.method == "POST":
+        data = json.loads(request.body.decode("utf-8"))
+        table = apps.get_model('superadmin',data.get('table'))
+        user_data = data.get('data')
+        user_resp = create_instance(table, user_data)
+        return JsonResponse({"user": user_resp})
+    return JsonResponse({"error": "Invalid request"}, status=400)
+
+
+
+
+
 
 
 

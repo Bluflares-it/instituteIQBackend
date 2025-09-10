@@ -7,8 +7,28 @@ def create_instance(model, data: dict):
     return model_to_dict(instance)
 
 # ✅ Fetch All
+from django.forms.models import model_to_dict
+
+def serialize_instance(obj):
+    data = model_to_dict(obj)
+
+    # Expand ManyToMany fields into list of dicts
+    for field in obj._meta.many_to_many:
+        related_objects = getattr(obj, field.name).all()
+        data[field.name] = [model_to_dict(rel) for rel in related_objects]
+
+    # Expand ForeignKey fields (optional)
+    for field in obj._meta.fields:
+        if field.is_relation and field.many_to_one:
+            related_obj = getattr(obj, field.name)
+            if related_obj:
+                data[field.name] = model_to_dict(related_obj)
+
+    return data
+
+
 def get_all_instances(model):
-    return [model_to_dict(obj) for obj in model.objects.all()]
+    return [serialize_instance(obj) for obj in model.objects.all()]
 
 # ✅ Fetch One
 def get_instance(model, **filters):
@@ -18,7 +38,8 @@ def get_instance(model, **filters):
     except ObjectDoesNotExist:
         return None
 
-# ✅ Update (bulk safe)
+from django.forms.models import model_to_dict
+
 def update_instance(model, filters: dict, data: dict):
     objs = model.objects.filter(**filters)
     if not objs.exists():
@@ -32,26 +53,41 @@ def update_instance(model, filters: dict, data: dict):
             if field.many_to_many:  
                 m2m_field = getattr(obj, key)
 
-                # If IDs are passed, add them along with existing
                 existing_ids = list(m2m_field.values_list("id", flat=True))
                 new_ids = []
 
                 for v in value:
                     if isinstance(v, int):  # assume ID
                         new_ids.append(v)
-                    else:  # assume name/string → create new batch
+                    elif isinstance(v, dict):  # payload dict
                         related_model = field.related_model
-                        new_obj, _ = related_model.objects.get_or_create(name=v)
-                        new_ids.append(new_obj.id)
+                        obj_new, _ = related_model.objects.get_or_create(
+                            name=v.get("name"), defaults=v
+                        )
+                        new_ids.append(obj_new.id)
+                    else:  # assume name
+                        related_model = field.related_model
+                        obj_new, _ = related_model.objects.get_or_create(name=v)
+                        new_ids.append(obj_new.id)
 
-                final_ids = set(existing_ids + new_ids)
+                
+                # final_ids = set(existing_ids + new_ids) #To add the all data to the field
+                final_ids = set( new_ids) #To replace the field data
+
                 m2m_field.set(final_ids)
 
             else:
                 setattr(obj, key, value)
 
         obj.save()
-        updated_objs.append(model_to_dict(obj))
+
+        # ✅ convert including m2m as list of dicts
+        obj_dict = model_to_dict(obj)
+        for field in obj._meta.many_to_many:
+            related_objects = getattr(obj, field.name).all()
+            obj_dict[field.name] = [model_to_dict(rel) for rel in related_objects]
+
+        updated_objs.append(obj_dict)
 
     return updated_objs
 
